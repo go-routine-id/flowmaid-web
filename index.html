@@ -996,7 +996,7 @@ function bottomInset(vr) {
 // ── Render engine: flowmaid (wasm, bundled) or mermaid.js ──
 // Mermaid is ~2.5 MB, so it is fetched from the CDN only when the
 // user picks it — the default playground stays zero-dep.
-const MERMAID_VERSION = "12.2.0";
+const MERMAID_VERSION = "13.0.0-alpha.4";
 const MERMAID_URL = `https://cdn.jsdelivr.net/npm/mermaid@${MERMAID_VERSION}/dist/mermaid.esm.min.mjs`;
 const ENGINES = ["flowmaid", "mermaid"];
 let engine = "flowmaid";
@@ -1016,13 +1016,14 @@ async function loadMermaid() {
   return mermaidLib;
 }
 
-function setupMermaid(m) {
+// htmlLabels=false is for PNG export: canvases refuse SVG that holds HTML.
+function setupMermaid(m, htmlLabels = true) {
   const dark = isDark();
   const P = dark
     ? { node: "#1e1e22", border: "#3c3c45", text: "#eae8ee", line: "#908f96", cluster: "#19191c", clusterBorder: "#2e2e35", label: "#17171a", note: "#2a2520" }
     : { node: "#fbfaf7", border: "#cbc5b6", text: "#15140f", line: "#86826f", cluster: "#ece8df", clusterBorder: "#d6d1c4", label: "#f5f3ee", note: "#f6edd3" };
   m.initialize({
-    startOnLoad: false, securityLevel: "strict", maxTextSize: 500000, maxEdges: 2000,
+    startOnLoad: false, htmlLabels, securityLevel: "strict", maxTextSize: 500000, maxEdges: 2000,
     theme: "base", fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, sans-serif",
     themeVariables: {
       fontSize: "14px", darkMode: dark, background: "transparent",
@@ -1039,7 +1040,7 @@ function setupMermaid(m) {
       .cluster-label .nodeLabel, .cluster span { font-weight:600; }
       .edgeLabel, .edgeLabel p { font-size:12px; color:${P.text}; }
     `,
-    flowchart: { htmlLabels: true, curve: "basis", padding: 14, nodeSpacing: 42, rankSpacing: 84, wrappingWidth: 260 },
+    flowchart: { htmlLabels, curve: "basis", padding: 14, nodeSpacing: 42, rankSpacing: 84, wrappingWidth: 260 },
     sequence: { actorMargin: 60, mirrorActors: false },
   });
 }
@@ -1047,8 +1048,10 @@ function setupMermaid(m) {
 let mermaidSeq = 0;
 let fitOnRender = false; // set by openSource until a diagram lands
 // Latest-wins: a slow render of stale text must not overwrite a newer one.
+let mermaidSrc = null; // source of the diagram on stage, for PNG export
 async function renderMermaid(src) {
   const seq = ++mermaidSeq;
+  mermaidSrc = src;
   try {
     const m = await loadMermaid();
     if (seq !== mermaidSeq) return;
@@ -2963,7 +2966,7 @@ const PNG_SCALE = 2;
 // 16384 px a side); bigger diagrams export at a reduced scale.
 const PNG_MAX_PIXELS = 16_777_216, PNG_MAX_SIDE = 16_384;
 const FLASH_MS = 1400;
-const PNG_HTML_LABELS = "PNG isn't available for mermaid's HTML labels — switch the engine (E) to flowmaid, or use SVG";
+const PNG_HTML_LABELS = "this diagram still has HTML labels, which PNG can't hold — use SVG";
 const downloadBtn = document.getElementById("download");
 const downloadLabel = downloadBtn.textContent;
 
@@ -2986,8 +2989,26 @@ function clipboard() {
 
 // SVG → <img> → canvas. Size comes from the viewBox (mermaid sets
 // width="100%"); a missing size would make the canvas 0×0.
-function svgToPng(scale = PNG_SCALE) {
-  const svg = stage.querySelector("svg");
+// Mermaid's on-screen SVG uses HTML labels; re-render a text-label copy
+// for the canvas, then restore the normal config.
+async function mermaidPngSvg() {
+  const m = await loadMermaid();
+  setupMermaid(m, false);
+  const id = "mmd-png-" + Date.now();
+  try {
+    const { svg } = await m.render(id, mermaidSrc);
+    const box = document.createElement("div");
+    box.innerHTML = svg;
+    return box.querySelector("svg");
+  } finally {
+    document.getElementById(id)?.remove();
+    document.getElementById("d" + id)?.remove();
+    setupMermaid(m);
+  }
+}
+
+async function svgToPng(scale = PNG_SCALE) {
+  const svg = engine === "mermaid" && mermaidSrc != null ? await mermaidPngSvg() : stage.querySelector("svg");
   if (!svg) return Promise.reject(new Error("nothing rendered yet"));
   // Browsers refuse to export a canvas that drew HTML (mermaid's labels).
   if (svg.querySelector("foreignObject")) return Promise.reject(new Error(PNG_HTML_LABELS));
@@ -3046,7 +3067,6 @@ async function exportAs(act) {
       if (!window.ClipboardItem || !clipboard().write) throw new Error("this browser can't copy images");
       // Checked up front: once inside clipboard.write, the reason is lost
       // behind a generic DOMException.
-      if (stage.querySelector("svg foreignObject")) throw new Error(PNG_HTML_LABELS);
       // Hand the clipboard a promise so Safari still counts the click
       // as the user gesture while the PNG is being drawn.
       const png = svgToPng();
