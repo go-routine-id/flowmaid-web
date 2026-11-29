@@ -1141,7 +1141,15 @@ function rebuild(src) {
   return r;
 }
 
+// The wasm loads at the end of the page; until then a flowmaid render
+// is parked here and replayed once init() resolves.
+let engineReady = false, pendingSrc = null;
+
 function rebuildInner(src) {
+  if (engine !== "mermaid" && !engineReady) {
+    pendingSrc = src;
+    return;
+  }
   if (engine === "mermaid") {
     good = null; // nothing draggable: mermaid owns its layout
     if (isAdvance(src) || isSwimlaneText(src)) {
@@ -3473,11 +3481,28 @@ document.addEventListener("keydown", (e) => {
 
 // The wasm by its versioned URL too (import.meta.resolve reads the
 // import map; without it, the plain URL).
-await init(import.meta.resolve ? { module_or_path: import.meta.resolve("./pkg/flowmaid_web_bg.wasm") } : undefined);
+try {
+  await init(import.meta.resolve ? { module_or_path: import.meta.resolve("./pkg/flowmaid_web_bg.wasm") } : undefined);
+} catch (e) {
+  document.getElementById("version").textContent = "engine failed to load";
+  errBox.textContent = "The flowmaid engine failed to load (" + String(e.message ?? e) + ") — reload the page, or switch the engine (E) to mermaid.";
+  errBox.style.display = "block";
+  throw e;
+}
+engineReady = true;
 applyEngineUI();
 showVersion();
-// A share link, else the draft from last time, else the first example.
-if (LIVE || !(await openShared())) {
+// Something the user opened while the engine loaded wins over the default.
+if (pendingSrc !== null) {
+  pendingSrc = null;
+  fitOnRender = true;
+  rebuild(editor.value);
+  if (fitOnRender && engine !== "mermaid") {
+    fitOnRender = false;
+    fitView(1.5, true);
+  }
+} else if (LIVE || !(await openShared())) {
+  // A share link, else the draft from last time, else the first example.
   const draft = LIVE ? null : loadDraft();
   if (draft && draft !== EXAMPLES.flow) {
     notAnExample();
