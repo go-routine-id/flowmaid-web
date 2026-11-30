@@ -3130,6 +3130,7 @@ xddBtn.addEventListener("keydown", (e) => {
 function setEngine(next) {
   engine = next;
   try { localStorage.setItem("engine", engine); } catch {}
+  if (!engineReady) return; // the start-up applies it
   applyEngineUI();
   showVersion();
   openSource(editor.value);
@@ -3336,18 +3337,22 @@ reopenBtn.addEventListener("click", async () => {
   }
 });
 
-// On load, offer the remembered folder; open it straight away when the
-// browser still has permission (e.g. Chrome's "allow on every visit").
-if (window.showDirectoryPicker) lastDir.get().then(async (dir) => {
-  if (!dir) return;
+// The remembered folder, read while the engine loads: { dir, list }
+// when the browser still lets us in (e.g. Chrome's "allow on every
+// visit"), else null (the Reopen button offers it). The start-up at the
+// end decides whether to show it, so it can't beat a share link or open
+// before the engine is in.
+const restoring = (async () => {
+  if (!window.showDirectoryPicker) return null;
+  const dir = await lastDir.get();
+  if (!dir) return null;
   remembered = dir;
   try {
-    if (!files.length && (await dir.queryPermission({ mode: "read" })) === "granted") {
-      await setFiles(await walkDir(dir), dir.name, dir);
-    }
-  } catch {} // folder moved or deleted — the Reopen button reports it
-  syncReopen();
-});
+    if ((await dir.queryPermission({ mode: "read" })) !== "granted") return null;
+    const list = await walkDir(dir);
+    return list.some((f) => DIAGRAM_EXT.test(f.name)) ? { dir, list } : null;
+  } catch { return null; } // moved or deleted: the Reopen button reports it
+})();
 
 async function saveCurrent() {
   const f = files[current];
@@ -3492,7 +3497,10 @@ try {
 engineReady = true;
 applyEngineUI();
 showVersion();
-// Something the user opened while the engine loaded wins over the default.
+// What to show first: something the user opened (or typed) while the
+// engine loaded, else a share link, else the folder from last time,
+// else the draft, else the first example.
+const restored = LIVE ? null : await restoring.catch(() => null);
 if (pendingSrc !== null) {
   pendingSrc = null;
   fitOnRender = true;
@@ -3501,8 +3509,11 @@ if (pendingSrc !== null) {
     fitOnRender = false;
     fitView(1.5, true);
   }
-} else if (LIVE || !(await openShared())) {
-  // A share link, else the draft from last time, else the first example.
+} else if (!LIVE && (await openShared())) {
+  // the shared diagram; the folder is offered with Reopen
+} else if (restored) {
+  await setFiles(restored.list, restored.dir.name, restored.dir);
+} else {
   const draft = LIVE ? null : loadDraft();
   if (draft && draft !== EXAMPLES.flow) {
     notAnExample();
@@ -3511,6 +3522,7 @@ if (pendingSrc !== null) {
     openSource(EXAMPLES.flow);
   }
 }
+syncReopen();
 
 // Hook for pages that drive the playground (the flowmaid MCP live view):
 // open() loads a document with a fresh layout; replace() swaps the text
