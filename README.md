@@ -26,6 +26,7 @@ Flowcharts can be edited straight on the canvas; every action is written back in
 - **Several nodes**: Shift+click or Ctrl/⌘+click to select more, then **Group** (or Ctrl/⌘+G) wraps them in a `subgraph` and asks for its title; **Ungroup**, shape, colour and delete work on the whole selection.
 - Double-click empty canvas for a new node; drag the ● handle of a selected node (or Shift+drag a node) to connect.
 - **Copy / paste**: Ctrl/⌘+C, X, V copy, cut and paste the selected nodes as Mermaid text (with the edges among them, their styles and positions); taken ids are renamed, so they paste into this diagram, another one or another tab. Ctrl/⌘+D duplicates.
+- **Paste a whole diagram** into the code panel: replacing all the code lays the new diagram out afresh, and a Markdown ```` ```mermaid ```` fence around it (as AI assistants write it) is dropped.
 - **Saved layout**: dragged positions are written into the source as a comment line, `%% flowmaid:pos A=120,40 B=120,160 …`, which Mermaid ignores; they survive reloads, files, share links and MCP agents (whose `render_diagram` uses them). **Auto layout** removes the line.
 
 The ⛶ button on the zoom bar (or Shift+F) shows the canvas alone, fullscreen where the browser allows it; Esc leaves.

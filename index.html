@@ -757,9 +757,9 @@
 <script type="importmap">
 {
   "imports": {
-    "./flowedit.js": "./flowedit.js?v=003cb685bb1f",
-    "./pkg/flowmaid_web.js": "./pkg/flowmaid_web.js?v=003cb685bb1f",
-    "./pkg/flowmaid_web_bg.wasm": "./pkg/flowmaid_web_bg.wasm?v=003cb685bb1f"
+    "./flowedit.js": "./flowedit.js?v=d1526631362d",
+    "./pkg/flowmaid_web.js": "./pkg/flowmaid_web.js?v=d1526631362d",
+    "./pkg/flowmaid_web_bg.wasm": "./pkg/flowmaid_web_bg.wasm?v=d1526631362d"
   }
 }
 </script>
@@ -1123,6 +1123,17 @@ let good = null; // { src, keys: string[], pos: number[], sizes: number[] }
 // even when the text passes through a static diagram (pie/sequence,
 // which contribute no keys) and back. Found by a bug hunt.
 const savedPos = new Map();
+// The whole code was replaced: the next diagram that parses gets its own
+// layout. Generated ids repeat (A, B, C…), so the places of the old nodes
+// would pile the new ones up. Returns whether it started over.
+let freshLayout = false;
+function startOver() {
+  if (!freshLayout) return false;
+  freshLayout = false;
+  good = null;
+  savedPos.clear();
+  return true;
+}
 
 // Advance / swimlane diagrams use JSON input or text syntax (swimlane ...).
 function isAdvance(src) {
@@ -1146,6 +1157,7 @@ function rebuild(src) {
 let engineReady = false, pendingSrc = null;
 
 function rebuildInner(src) {
+  if (!src.trim()) freshLayout = true; // what follows is another diagram
   if (engine !== "mermaid" && !engineReady) {
     pendingSrc = src;
     return;
@@ -1172,9 +1184,11 @@ function rebuildInner(src) {
     // Swimlane text syntax (render statically via render_advance_text_svg)
     if (isSwimlaneText(src)) {
       stage.innerHTML = render_advance_text_svg(src);
+      const fresh = startOver();
       good = { src, keys: [], pos: [], sizes: [] };
       errBox.style.display = "none";
       applyCam();
+      if (fresh) fitView(1.5, true);
       return;
     }
     // Advance diagrams are self-contained JSON: seed drag state from
@@ -1192,6 +1206,7 @@ function rebuildInner(src) {
         ? layout.lanes[1].x - (layout.lanes[0].x + layout.lanes[0].w)
         : 40;
       const lanes = layout.lanes.map((l) => ({ id: l.id, w: l.w }));
+      const fresh = startOver();
       if (good) {
         good.keys.forEach((k, i) =>
           savedPos.set(k, [good.pos[i * 2], good.pos[i * 2 + 1]])
@@ -1201,11 +1216,13 @@ function rebuildInner(src) {
       good = { src, keys, pos, sizes, advance: { direction: layout.direction, lanes, margin, gap, nodeLanes } };
       errBox.style.display = "none";
       render();
+      if (fresh) fitView(1.5, true);
       return;
     }
     const keys = node_keys(src).split("\n").filter(Boolean);
     const auto = Array.from(auto_positions(src));
     const sizes = Array.from(node_sizes(src));
+    const fresh = startOver();
     if (good) {
       good.keys.forEach((k, i) =>
         savedPos.set(k, [good.pos[i * 2], good.pos[i * 2 + 1]])
@@ -1218,6 +1235,7 @@ function rebuildInner(src) {
     good = { src, keys, pos, sizes };
     errBox.style.display = "none";
     render();
+    if (fresh) fitView(1.5, true);
   } catch (e) {
     errBox.textContent = String(e.message ?? e);
     errBox.style.display = "block";
@@ -2229,7 +2247,7 @@ document.addEventListener("paste", (e) => {
   const text = e.clipboardData?.getData("text/plain");
   if (!text) return;
   e.preventDefault();
-  pasteText(text);
+  pasteText(fe.unfence(text));
 });
 
 // ── Colour palette ──
@@ -2712,6 +2730,7 @@ function histGo(d) {
   savedPos.clear();
   step.pos.forEach((v, k) => savedPos.set(k, v));
   good = null;
+  freshLayout = false;
   hist.applying = true;
   editor.value = step.src;
   // The usual input path: highlight, file dirty state, live-view sync.
@@ -2836,6 +2855,29 @@ editor.addEventListener("input", () => {
   clearTimeout(deb);
   deb = setTimeout(() => rebuild(editor.value), 120);
 });
+// Pasting into the code panel: drop the Markdown fence chat assistants put
+// around a diagram, and lay out afresh when the paste replaces all the code.
+editor.addEventListener("paste", (e) => {
+  const copied = e.clipboardData?.getData("text/plain");
+  if (!copied) return;
+  const text = fe.unfence(copied);
+  const { value, selectionStart, selectionEnd } = editor;
+  const whole = !(value.slice(0, selectionStart) + value.slice(selectionEnd)).trim();
+  if (!whole && text === copied) return; // the browser's own paste
+  e.preventDefault();
+  // Typing not yet in the history becomes its own step first.
+  histRecord();
+  let typed = false;
+  try { typed = document.execCommand("insertText", false, text); } catch {}
+  if (!typed) {
+    editor.setRangeText(text, selectionStart, selectionEnd, "end");
+    editor.dispatchEvent(new Event("input"));
+  }
+  if (whole) freshLayout = true;
+  clearTimeout(deb);
+  rebuild(editor.value);
+  histRecord();
+});
 
 // Load a source as a fresh document: new layout, no carried-over drags.
 async function openSource(src, shared = false) {
@@ -2846,6 +2888,7 @@ async function openSource(src, shared = false) {
   syncHighlight();
   good = null;
   savedPos.clear();
+  freshLayout = false;
   // Clear first: if the new source fails to parse, the previous
   // document's diagram must not stay up (or be downloaded) under its name.
   stage.innerHTML = "";
