@@ -164,4 +164,19 @@ assert.equal(fe.deleteNode("flowchart TD\n    A --> C\n    A --> B\n    C --> B"
   assert.deepEqual(m.node_keys(src).split("\n").filter(Boolean), ["A", "B", "N1", "N2"]);
   assert.match(src, /N1\[Start\]\n    N2\{OK\?\}\n    N1 --> N2\n    style N2 fill:#fff\n    %% flowmaid:pos/);
 }
+{
+  // Markdown around a copied diagram.
+  const S = "flowchart TD\n  A --> B";
+  const F = "```";
+  assert.equal(fe.unfence(`${F}mermaid\n${S}\n${F}`), S);
+  assert.equal(fe.unfence(`Here it is:\r\n\r\n${F}mermaid\r\n${S.replace("\n", "\r\n")}\r\n${F}\r\nEnjoy!`), S);
+  assert.equal(fe.unfence(`\n~~~ Mermaid\n${S}\n~~~\n`), S);
+  assert.equal(fe.unfence(`${F}\n${S}\n${F}\n`), S);
+  assert.equal(fe.unfence(`${F}mermaid\n${S}`), S); // closing line not copied
+  assert.equal(fe.unfence(`${F}mermaid\n${S}\n${F}\n${F}js\nlet a;\n${F}`), S);
+  // Left alone: no fence, another language, prose around an unlabelled
+  // block, several diagrams.
+  for (const t of [S, `${S}\r\n`, `${F}js\nlet a;\n${F}`, `See:\n${F}\n${S}\n${F}`,
+    `${F}mermaid\n${S}\n${F}\n${F}mermaid\n${S}\n${F}`]) assert.equal(fe.unfence(t), t);
+}
 console.log("ALL OK");

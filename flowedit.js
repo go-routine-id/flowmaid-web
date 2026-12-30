@@ -10,6 +10,34 @@ import * as w from "./pkg/flowmaid_web.js";
 
 const ids = (list) => list.join("\n");
 
+/**
+ * The diagram inside copied Markdown: chat assistants answer with a
+ * ```mermaid block, often between sentences. Returns `text` unchanged
+ * unless it holds exactly one such block, or is one block without a
+ * language. (About the clipboard, not the source, so not in edit.rs.)
+ */
+export function unfence(text) {
+  const lines = text.split(/\r\n?|\n/);
+  const blocks = [];
+  let open = null;
+  lines.forEach((line, i) => {
+    const [, mark, lang] = line.match(/^\s*(`{3,}|~{3,})\s*(\S*)\s*$/) ?? [];
+    if (!mark) return;
+    if (!open) open = { mark, lang: lang.toLowerCase(), from: i };
+    else if (!lang && mark.startsWith(open.mark)) {
+      blocks.push({ ...open, to: i });
+      open = null;
+    }
+  });
+  if (open) blocks.push({ ...open, to: lines.length }); // the closing line was not copied
+  const diagrams = blocks.filter((b) => b.lang === "mermaid");
+  const [only] = diagrams.length ? diagrams : blocks;
+  if (!only || diagrams.length > 1) return text;
+  const around = [...lines.slice(0, only.from), ...lines.slice(only.to + 1)];
+  if (!diagrams.length && (only.lang || around.some((l) => l.trim()))) return text;
+  return lines.slice(only.from + 1, only.to).join("\n");
+}
+
 /** True for `flowchart …` / `graph …` sources (after comments / front matter). */
 export const isFlowchart = (src) => w.fe_is_flowchart(src);
 
